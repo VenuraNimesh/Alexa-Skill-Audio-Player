@@ -44,10 +44,10 @@ const AudioPlayerEventHandler = {
     canHandle(handlerInput) {
         const request = handlerInput.requestEnvelope.request;
 
-        return request.type === 'AudioPlayer.PlaybackStarted'
-            || request.type === 'AudioPlayer.PlaybackStopped'
-            || request.type === 'AudioPlayer.PlaybackNearlyFinished'
-            || request.type === 'AudioPlayer.PlaybackFailed';
+        return request.type === 'AudioPlayer.PlaybackStarted' ||
+            request.type === 'AudioPlayer.PlaybackStopped' ||
+            request.type === 'AudioPlayer.PlaybackNearlyFinished' ||
+            request.type === 'AudioPlayer.PlaybackFailed';
     },
     handle(handlerInput) {
         const request = handlerInput.requestEnvelope.request;
@@ -76,7 +76,7 @@ const AudioPlayerEventHandler = {
             case 'AudioPlayer.PlaybackFailed':
                 console.log('Playback Failed : %j', handlerInput.requestEnvelope.request.error);
                 break;
-                
+
             default:
                 throw new Error('Should never reach here!');
         }
@@ -85,49 +85,64 @@ const AudioPlayerEventHandler = {
     },
 };
 
+async function getAudioList() {
+    let params = { Bucket: bucketID };
+
+    return new Promise((resolve, reject) => {
+        s3.listObjects(params, async function(err, data) {
+            if (err) reject(err);
+
+            await data.Contents.forEach(function(obj, index) {
+                audio_list.push(obj.Key);
+            })
+            audio_list = await shuffle(audio_list);
+            console.log("audio_list", audio_list)
+            resolve(audio_list);
+        })
+    })
+}
+
 const PlayStreamIntentHandler = {
     async canHandle(handlerInput) {
         const request = handlerInput.requestEnvelope.request;
-        return request.type === 'IntentRequest'
-            && (request.intent.name === 'PlayStreamIntent'
-                || request.type === 'PlaybackController.PlayCommandIssued'
-                || request.intent.name === 'AMAZON.ResumeIntent'
-                || request.intent.name === 'AMAZON.LoopOnIntent'
-                || request.intent.name === 'AMAZON.RepeatIntent'
-                || request.intent.name === 'AMAZON.ShuffleOnIntent'
-                || request.intent.name === 'AMAZON.StartOverIntent'
+        return request.type === 'IntentRequest' &&
+            (request.intent.name === 'PlayStreamIntent' ||
+                request.type === 'PlaybackController.PlayCommandIssued' ||
+                request.intent.name === 'AMAZON.ResumeIntent' ||
+                request.intent.name === 'AMAZON.LoopOnIntent' ||
+                request.intent.name === 'AMAZON.RepeatIntent' ||
+                request.intent.name === 'AMAZON.ShuffleOnIntent' ||
+                request.intent.name === 'AMAZON.StartOverIntent'
             );
     },
     async handle(handlerInput) {
 
         if (audio_list.length === 0) {
-            let params = { Bucket: bucketID };
+            try {
+                const audio_list = await getAudioList();
 
-            s3.listObjects(params, async function (err, data) {
-                if (err) return console.error(err);
+                index = Math.floor(Math.random() * audio_list.length);
+                let randomAudio = audio_list[index];
+                randomAudio = randomAudio.replace(/ /g, '+');
+                audio_url = bucket_url + "/" + randomAudio;
+                console.log("audio_url", audio_url);
 
-                await data.Contents.forEach(function (obj, index) {
-                    audio_list.push(obj.Key);
-                })
-            })
-            audio_list = await shuffle(audio_list);
-
+            } catch (err) {
+                console.log(err)
+            }
+        } else {
             index = Math.floor(Math.random() * audio_list.length);
-            const randomAudio = audio_list[index];
-            audio_url = bucket_url + "/" + randomAudio;
-        }
-        else {
-            index = Math.floor(Math.random() * audio_list.length);
-            const randomAudio = audio_list[index];
-            //const randomAudio = randomAudio.replace(/ /g, '+');
+            let randomAudio = audio_list[index];
+            randomAudio = randomAudio.replace(/ /g, '+');
 
             audio_url = bucket_url + "/" + randomAudio;
+            console.log("audio_url", audio_url);
         }
 
         await handlerInput.responseBuilder
             .speak(`starting ${'audio clip'}`)
             .withShouldEndSession(true)
-            .addAudioPlayerPlayDirective('REPLACE_ALL', "https://writing-skill-audio.s3.amazonaws.com/A+Coach+Is+a+Great+Avenue.mp3", token, 100, null);
+            .addAudioPlayerPlayDirective('REPLACE_ALL', audio_url, token, 50, null);
 
         return handlerInput.responseBuilder
             .getResponse();
@@ -147,8 +162,10 @@ const NextPlaybackHandler = {
             let next_index = (index + 1) % audio_list.length;
 
             let next_audio = audio_list[next_index];
+            next_audio = next_audio.replace(/ /g, '+');
 
             audio_url = bucket_url + "/" + next_audio;
+            console.log("audio_url", audio_url);
 
             index = next_index;
         }
@@ -156,7 +173,7 @@ const NextPlaybackHandler = {
         handlerInput.responseBuilder
             .speak(`starting next ${'audio clip'}`)
             .withShouldEndSession(true)
-            .addAudioPlayerPlayDirective('REPLACE_ALL', "https://writing-skill-audio.s3.amazonaws.com/The+Twin+Fears.mp3", token, 50, null);
+            .addAudioPlayerPlayDirective('REPLACE_ALL', audio_url, token, 50, null);
 
         return handlerInput.responseBuilder
             .getResponse();
@@ -176,7 +193,9 @@ const PreviousPlaybackHandler = {
 
         if (previous_index !== -1) {
             let previous_audio = audio_list[previous_index];
+            previous_audio = previous_audio.replace(/ /g, '+');
             audio_url = bucket_url + "/" + previous_audio;
+            console.log("audio_url", audio_url);
 
             index = previous_index;
 
@@ -184,8 +203,7 @@ const PreviousPlaybackHandler = {
                 .speak(`starting previous ${'audio clip'}`)
                 .withShouldEndSession(true)
                 .addAudioPlayerPlayDirective('REPLACE_ALL', audio_url, token, 0, null);
-        }
-        else {
+        } else {
             return handlerInput.responseBuilder
                 .speak('You have reached the start of the playlist')
                 .addAudioPlayerStopDirective()
@@ -200,13 +218,13 @@ const PreviousPlaybackHandler = {
 const CancelAndStopIntentHandler = {
     canHandle(handlerInput) {
         const request = handlerInput.requestEnvelope.request;
-        return request.type === 'IntentRequest'
-            && (
-                request.intent.name === 'AMAZON.StopIntent'
-                || request.intent.name === 'AMAZON.PauseIntent'
-                || request.intent.name === 'AMAZON.CancelIntent'
-                || request.intent.name === 'AMAZON.LoopOffIntent'
-                || request.intent.name === 'AMAZON.ShuffleOffIntent'
+        return request.type === 'IntentRequest' &&
+            (
+                request.intent.name === 'AMAZON.StopIntent' ||
+                request.intent.name === 'AMAZON.PauseIntent' ||
+                request.intent.name === 'AMAZON.CancelIntent' ||
+                request.intent.name === 'AMAZON.LoopOffIntent' ||
+                request.intent.name === 'AMAZON.ShuffleOffIntent'
             );
     },
     handle(handlerInput) {
@@ -222,8 +240,8 @@ const CancelAndStopIntentHandler = {
 
 const PlaybackStoppedIntentHandler = {
     canHandle(handlerInput) {
-        return handlerInput.requestEnvelope.request.type === 'PlaybackController.PauseCommandIssued'
-            || handlerInput.requestEnvelope.request.type === 'AudioPlayer.PlaybackStopped';
+        return handlerInput.requestEnvelope.request.type === 'PlaybackController.PauseCommandIssued' ||
+            handlerInput.requestEnvelope.request.type === 'AudioPlayer.PlaybackStopped';
     },
     handle(handlerInput) {
         handlerInput.responseBuilder
@@ -251,8 +269,8 @@ const PlaybackStartedIntentHandler = {
 
 const HelpIntentHandler = {
     canHandle(handlerInput) {
-        return handlerInput.requestEnvelope.request.type === 'IntentRequest'
-            && handlerInput.requestEnvelope.request.intent.name === 'AMAZON.HelpIntent';
+        return handlerInput.requestEnvelope.request.type === 'IntentRequest' &&
+            handlerInput.requestEnvelope.request.intent.name === 'AMAZON.HelpIntent';
     },
     handle(handlerInput) {
         const speechText = 'This skill plays audio clips for writing gym tips. To continue say: alexa, ask Writing Gym Tips to give me how to write a book';
@@ -265,8 +283,8 @@ const HelpIntentHandler = {
 
 const AboutIntentHandler = {
     canHandle(handlerInput) {
-        return handlerInput.requestEnvelope.request.type === 'IntentRequest'
-            && handlerInput.requestEnvelope.request.intent.name === 'AboutIntent';
+        return handlerInput.requestEnvelope.request.type === 'IntentRequest' &&
+            handlerInput.requestEnvelope.request.intent.name === 'AboutIntent';
     },
     handle(handlerInput) {
         const speechText = 'This skill plays audio clips for writing gym tips. To continue say: alexa, ask Writing Gym Tips to give me how to write a book.';
